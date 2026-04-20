@@ -1,6 +1,6 @@
 module github.com/finsavvyai/sdlc-gateway
 
-go 1.25
+go 1.23
 
 require (
 	github.com/alicebob/miniredis/v2 v2.37.0
