@@ -1,0 +1,55 @@
+#!/bin/sh
+# PushCI generated pre-push hook — runs CI checks before push.
+# Skip once: git push --no-verify    Disable: export PUSHCI_SKIP_HOOK=1
+[ "${PUSHCI_SKIP_HOOK:-}" = "1" ] && exit 0
+# Protected and non-fast-forward updates also receive a policy decision.
+ZERO_SHA="0000000000000000000000000000000000000000"
+HAVE_NEW=0
+POLICY_OP=""
+POLICY_TARGET=""
+POLICY_ENV=""
+while read -r _LR LSHA RR RSHA; do
+  [ -z "$LSHA" ] && continue
+  [ "$LSHA" = "$RSHA" ] && continue
+  HAVE_NEW=1
+  TARGET="${1:-origin}:$RR"
+  case "$RR" in
+    refs/heads/main|refs/heads/master)
+      POLICY_OP="git_protected_push"
+      POLICY_TARGET="$TARGET"
+      POLICY_ENV="protected"
+      ;;
+  esac
+  if [ "$LSHA" = "$ZERO_SHA" ] ||
+     { [ "$RSHA" != "$ZERO_SHA" ] &&
+       ! git merge-base --is-ancestor "$RSHA" "$LSHA" >/dev/null 2>&1; }; then
+    POLICY_OP="git_force_push"
+    POLICY_TARGET="$TARGET"
+    POLICY_ENV="protected"
+  fi
+done
+[ "$HAVE_NEW" = "0" ] && { echo "PushCI: no new commits to push, skipping checks."; exit 0; }
+if [ -x "./pushci" ]; then PUSHCI="./pushci"
+elif command -v pushci >/dev/null 2>&1; then PUSHCI=pushci
+else echo "PushCI: pushci not found, skipping checks. Install: npm i -g pushci"; exit 0; fi
+echo "PushCI: running checks before push..."
+"$PUSHCI" run
+EXIT_CODE=$?
+[ $EXIT_CODE -eq 127 ] && { echo "PushCI: binary disappeared mid-run, skipping checks."; exit 0; }
+if [ $EXIT_CODE -ne 0 ]; then
+  echo ""
+  echo "PushCI: checks failed. Push aborted."
+  echo "  Skip once: git push --no-verify    Disable: export PUSHCI_SKIP_HOOK=1"
+  echo "  Diagnose:  pushci troubleshoot      AI heal: pushci diagnose"
+  exit 1
+fi
+if [ -n "$POLICY_OP" ]; then
+  echo "PushCI: checking policy for $POLICY_TARGET..."
+  "$PUSHCI" policy check --operation "$POLICY_OP" \
+    --target "$POLICY_TARGET" --environment "$POLICY_ENV"
+  if [ $? -ne 0 ]; then
+    echo "PushCI: policy blocked push."
+    exit 1
+  fi
+fi
+echo "PushCI: all checks passed."
